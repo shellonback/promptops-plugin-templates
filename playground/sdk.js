@@ -92,6 +92,9 @@
       providers: Object.freeze({ registerUsage: contribute('providers') }),
       // Una voce di menu propria: il plugin descrive la pagina come DATI, l'app la disegna.
       pages: Object.freeze({ register: contribute('pages') }),
+      // Pulsanti nella fila sotto il composer. `action(buttonId, ctx)` risponde con UNA proposta:
+      // { insert } | { prompt, target } | { spawn } | { panel } | { toast }. L'app la esegue, con conferma.
+      session: Object.freeze({ registerButtons: contribute('session') }),
       // Eventi dell'app: solo metadati, mai testo di prompt, risposte o codice.
       events: Object.freeze({ on: (name, fn) => {
         if (typeof fn !== 'function') return;

@@ -14,11 +14,14 @@ const TEMPLATES_URL = 'https://github.com/shellonback/promptops-plugin-templates
 const SECTION = {
   tasks: 'Teams › Board', code: 'Sessions › Git Explorer', data: 'Sessions › side panel', providers: 'Usage',
   agent: 'Spawn composer', context: 'Prompts › Project Brief', notify: 'Notifications',
+  session: 'The toolbar under every agent terminal', pages: 'Side menu › its own page',
 };
 
 const [section, target, id, name] = process.argv.slice(2);
-const usage = () => { console.error('\n  Usage: node tools/new-plugin.mjs <section> <new-folder> <handle.slug> "<Name>"\n  Sections: ' + CATEGORIES.join(', ') + '\n'); process.exit(1); };
-if (!CATEGORIES.includes(section) || !target || !name) usage();
+const usage = () => { console.error('\n  Usage: node tools/new-plugin.mjs <section> <new-folder> <handle.slug> "<Name>"\n  Sections: ' + [...CATEGORIES, 'session'].join(', ') + '\n'); process.exit(1); };
+// A section is a category, or a template folder built on one (e.g. `session` = terminal buttons, category `agent`).
+const TEMPLATE_NAMES = [...CATEGORIES, 'session'];
+if (!TEMPLATE_NAMES.includes(section) || !target || !name) usage();
 if (!validPluginId(id)) { console.error('\n  ✗ The id must look like your-handle.plugin-slug (lowercase, digits, hyphens, one dot).\n'); process.exit(1); }
 
 const from = join(dirname(fileURLToPath(import.meta.url)), '..', 'templates', section);

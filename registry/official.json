@@ -60,7 +60,7 @@
         }
       },
       "publisher": {
-        "handle": "promptops",
+        "handle": "shellonback",
         "display_name": "Shellonback SRL",
         "kind": "team",
         "verified": true
@@ -109,10 +109,11 @@
         }
       },
       "publisher": {
-        "handle": "promptops",
-        "display_name": "Shellonback SRL",
-        "kind": "team",
-        "verified": true
+        "handle": "luca-mangiacotti",
+        "display_name": "Luca Mangiacotti",
+        "kind": "user",
+        "verified": false,
+        "avatar_url": "https://github.com/lucamangiacotti-dev.png?size=64"
       },
       "updated_at": "2026-09-21T12:17:16.000Z"
     },
@@ -158,7 +159,7 @@
       },
       "publisher": {
         "handle": "promptops",
-        "display_name": "Shellonback SRL",
+        "display_name": "PromptOps",
         "kind": "team",
         "verified": true
       },
@@ -222,7 +223,7 @@
         }
       },
       "publisher": {
-        "handle": "promptops",
+        "handle": "shellonback",
         "display_name": "Shellonback SRL",
         "kind": "team",
         "verified": true
@@ -299,7 +300,7 @@
         }
       },
       "publisher": {
-        "handle": "promptops",
+        "handle": "shellonback",
         "display_name": "Shellonback SRL",
         "kind": "team",
         "verified": true

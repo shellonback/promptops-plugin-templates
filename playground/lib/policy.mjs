@@ -9,6 +9,10 @@ export const ALLOWED_PERMISSIONS = [
   'secrets', 'storage', 'notify', 'sessions:read', 'tasks:read', 'tasks:write', 'prompt:propose', 'agents:propose',
   // Section `pages` only. Each one goes through a choice or a confirmation by the person.
   'git:read', 'workspace:write', 'ai:generate', 'ai:benchmark',
+  // Any section. Buttons under the session composer; sending to an agent follows the user's confirmation setting.
+  'session:buttons', 'composer:read',
+  // Questions and permission requests your agents are waiting on: header, text and options only.
+  'sessions:questions',
 ];
 /**
  * AI providers a plugin can say it works with (`providers` in the manifest). Optional.
@@ -22,12 +26,16 @@ export const MAX_PROVIDERS = 11;
 
 export const PAGES_ONLY_PERMISSIONS = ['git:read', 'workspace:write', 'ai:generate', 'ai:benchmark'];
 export const MAX_MENU_PAGES = 3;
+export const MAX_SESSION_BUTTONS = 2;
 
 export const PERMISSION_TEXT = {
   secrets: 'Use the credentials you configure, without ever reading them',
   storage: 'Keep its own small local data',
   notify: 'Show notifications',
   'sessions:read': 'See the names and status of your sessions, not their content',
+  'session:buttons': 'Add up to two buttons to the toolbar of each agent terminal. Anything it sends to an agent follows your confirmation setting',
+  'composer:read': 'Read the text you are writing in the session composer when you press its button',
+  'sessions:questions': 'See the questions your agents are asking you and their options, not the rest of the conversation',
   'tasks:read': 'Read tasks of the project where it is active',
   'tasks:write': 'Create and update tasks of the project where it is active',
   'prompt:propose': 'Propose a prompt that you review before it is sent',
@@ -127,8 +135,29 @@ export function validateManifest(m) {
       if (!slugOk(p?.id ?? '') || ids.has(p.id)) errors.push('`contributes.pages[].id` must be a unique lowercase slug, for example `writer`.');
       if (!title || [...title].length > 40 || /[\u0000-\u001f\u007f]/.test(title)) errors.push('`contributes.pages[].title` is required, 40 characters at most. It is the menu label.');
       if (p?.icon !== undefined && !validIcon(p.icon)) errors.push('`contributes.pages[].icon` must be a Tabler icon name, for example `ti-file-pencil`.');
+      if (p?.place !== undefined && p.place !== 'menu' && p.place !== 'sidebar') errors.push('`contributes.pages[].place` must be `menu` (default) or `sidebar` (top of the session sidebar).');
+      if (p?.ui !== undefined && p.ui !== 'blocks' && p.ui !== 'html') errors.push('`contributes.pages[].ui` must be `blocks` (default) or `html` (your own HTML panel in a sandboxed iframe with no network).');
       ids.add(p?.id);
     }
+  }
+  // Session buttons: any section, only with `session:buttons`, at most two.
+  const buttons = m.contributes?.sessionButtons;
+  const hasButtonsPerm = (Array.isArray(m.permissions) ? m.permissions : []).includes('session:buttons');
+  if (Array.isArray(buttons) && buttons.length) {
+    if (!hasButtonsPerm) errors.push('`contributes.sessionButtons` needs the `session:buttons` permission.');
+    if (buttons.length > MAX_SESSION_BUTTONS) errors.push('At most ' + MAX_SESSION_BUTTONS + ' session buttons per plugin.');
+    const ids = new Set();
+    for (const b of buttons) {
+      const title = typeof b?.title === 'string' ? b.title.trim() : '';
+      if (!slugOk(b?.id ?? '') || ids.has(b.id)) errors.push('`contributes.sessionButtons[].id` must be a unique lowercase slug, for example `review`.');
+      if (!title || [...title].length > 40 || /[\u0000-\u001f\u007f]/.test(title)) errors.push('`contributes.sessionButtons[].title` is required, 40 characters at most.');
+      if (b?.icon !== undefined && !validIcon(b.icon)) errors.push('`contributes.sessionButtons[].icon` must be a Tabler icon name, for example `ti-eye-check`.');
+      if (b?.target !== undefined && !['main', 'subagent', 'both'].includes(b.target)) errors.push('`contributes.sessionButtons[].target` must be `main`, `subagent` or `both`.');
+      if (b?.place !== undefined && !['terminal', 'header', 'composer', 'runtime'].includes(b.place)) errors.push('`contributes.sessionButtons[].place` must be `terminal`, `header`, `composer` or `runtime`.');
+      ids.add(b?.id);
+    }
+  } else if (hasButtonsPerm) {
+    errors.push('The `session:buttons` permission needs at least one entry in `contributes.sessionButtons`.');
   }
   if (restricted.includes('git:read') && hosts.length) {
     warnings.push('`git:read` together with `net:` lets repository content leave the device. The reviewer will check what is sent to ' + hosts.join(', ') + '.');

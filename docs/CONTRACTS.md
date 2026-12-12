@@ -124,7 +124,7 @@ Session events need `sessions:read`. Task events need `tasks:read`. Events carry
 
 ## pages
 
-Your plugin adds an entry to the PromptOps menu and owns the page behind it. It never draws anything: it returns a **description of the page**, as plain data, and PromptOps draws it with its own components. No HTML, no CSS, no script ever comes from a plugin.
+Your plugin adds an entry to the PromptOps menu and owns the page behind it. It never draws anything: it returns a **description of the page**, as plain data, and PromptOps draws it with its own components. No HTML, no CSS, no script comes from a plugin, unless the entry asks for an [HTML panel](#html-panels-ui-html): then your HTML runs in a sandbox with no network.
 
 ```json
 "category": "pages",
@@ -163,11 +163,91 @@ The page is `{ title, subtitle, blocks }`. Blocks:
 | `stats` | `items`: `{ label, value, hint }` | Six at most |
 | `progress` | `value` from 0 to 1, `label` | Use it with `sdk.pages.update` |
 | `columns` | `columns`: two arrays of blocks | Top level only. Columns never nest |
+| `floorplan` | `hub?` (centre label, default `PromptOps`), `rooms`: `[{ title, subtitle?, color?, wide?, desks: [{ title, subtitle?, status, badge?, session?, agents: [{ name, provider, status }] }] }]`, `empty` | Top level only. `status`: `working`, `waiting`, `idle`, `standby`, `error`, `off`. A desk with `session` opens that session on click, only if it is one of the person's sessions. `color` is a hex like `#6366f1`. PromptOps draws it as a 3D virtual office (rooms around a hub, desks as blocks, agents as avatars) with a 2D plan as the alternative view |
 
 Field kinds: `text`, `textarea` (`rows`), `select` and `choice` (`options`: `{ value, label, icon, hint }`), `toggle`, and `repo`.
 `half: true` puts two short fields on one row. `live: true` sends a `change` event as soon as the value changes.
 
 **The `repo` field.** PromptOps draws it and lists the folders the person works on. When they pick one you receive `{ handle, name, branch }`. The handle is what you pass to `sdk.git.*` and `sdk.workspace.writeFile`. You never see a path, and a handle is valid only for your plugin, until PromptOps closes.
+
+### Sidebar entries
+
+A page declared with `"place": "sidebar"` in `contributes.pages` is not in the menu: its entry sits at the top of the
+session sidebar, above folders and workspaces, in a thin border with its icon, its title and the puzzle mark.
+
+With the `sessions:read` permission, a sidebar page receives a snapshot of everything in the person's PromptOps:
+`open(pageId, ctx)` gets `ctx.workspace`, `event(pageId, ev)` gets `ev.workspace`. Names and status only: no paths,
+prompts or output. PromptOps reopens the page by itself when something in the snapshot changes.
+
+```js
+// ctx.workspace
+{ folders: [{ id, name, color }],
+  workspaces: [{ id, name, folderId }],
+  sessions: [{ id, name, provider, status, standby, workspaceId, folderId, pending,
+               agents: [{ id, name, provider, status, isMain }] }],
+  takenAt }
+```
+
+### HTML panels (`ui: "html"`)
+
+When blocks are not enough, a page can draw its own HTML. Declare `"ui": "html"` on the entry (default `"blocks"`):
+
+```json
+"contributes": { "pages": [{ "id": "regia", "title": "Regia", "icon": "ti-gauge", "place": "sidebar", "ui": "html" }] }
+```
+
+```js
+promptops.pages.register({
+  async panel(pageId, sdk) { return { html: '<!doctype html>…' }; },   // once per open, 1.5 MB at most
+  async open(pageId, ctx, sdk) { return model; },                        // any JSON, 1 MB at most
+  async event(pageId, ev, sdk) { return model; },                        // ev = { type: 'action', id, values, workspace?, questions? }
+});
+```
+
+`ctx` is `{ workspace?, questions? }`: `workspace` with `sessions:read` (the same snapshot as sidebar pages, for any
+`place`), `questions` with `sessions:questions`. PromptOps calls `open` again, silently, when the snapshot or the
+questions change. `sdk.pages.update(pageId, model)` pushes a new model too (256 kB at most).
+
+PromptOps draws the HTML in a sandboxed iframe (`sandbox="allow-scripts"`: no same origin, no popups, no forms, no
+top navigation), nested in a frame whose policy has `frame-src 'none'`, so the panel cannot navigate itself either.
+The panel document gets this policy in front of your HTML:
+`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'`.
+So: no network, no external images or fonts, no storage, no navigation. Inline everything (CSS, JS, SVG, `data:` images).
+Your plugin code keeps its own permissions: fetch data there and pass it in the model.
+
+Messages from PromptOps to the panel (`window.addEventListener('message')`, check `e.data.type`):
+
+| Message | When |
+|---|---|
+| `{ type: 'promptops:model', model, theme: 'dark' \| 'light', reducedMotion }` | After `ready`, and every time the model or the app theme changes |
+
+Messages from the panel to PromptOps (`parent.postMessage(msg, '*')`). PromptOps checks each one and ignores anything
+else; more than 20 a second are dropped:
+
+| Message | What PromptOps does |
+|---|---|
+| `{ type: 'promptops:ready' }` | Answers with `promptops:model` |
+| `{ type: 'promptops:event', id, values }` | `id` 60 characters at most, `values` a plain object of 64 kB at most. Calls your `event` and sends back the model it returns. One call at a time: events that arrive meanwhile collapse into the latest |
+| `{ type: 'promptops:open-session', session }` | Opens that session, only if it is one of the person's |
+| `{ type: 'promptops:choose', session, questionId, option }` | Copies `option` (300 characters at most) to the clipboard, opens the session and shows "Copied: … — paste or pick it in the agent". `option` must be the `label` of an option of that pending question, otherwise nothing happens. Nothing is ever sent to the agent |
+
+Above the panel PromptOps keeps its own strip with the plugin name, owner and version and "Not made by PromptOps": the
+panel cannot hide it or draw over it. Never ask for passwords or tokens in a panel: credentials belong in Configure.
+
+### Pending questions (`sessions:questions`)
+
+With `sessions:questions`, `ctx.questions` and `ev.questions` list what the person's agents are waiting on:
+
+```js
+[{ id, sessionId, agentId: 'main', kind: 'question' | 'permission', header, question,
+   options: [{ label, description }], multiSelect, since }]   // since: ISO date
+```
+
+- `question` comes from Claude Code's `AskUserQuestion`, one entry per question. It goes away when the agent gets the
+  answer, when the turn ends or when the session ends.
+- `permission` carries the tool name only (`question: "Permission to use Bash"`, `options: []`), never the tool input.
+- Main agents of Claude Code sessions only, for now: other providers send no entries. `sessionId` is the same id as
+  in `ctx.workspace`. At most 20 entries per session; long texts are cut.
 
 **What PromptOps drops.** Unknown block types, fields with an unknown kind or a bad id, icons that are not a Tabler name, columns inside columns, and anything over the size limits. Every text is shown as text. The playground lists what was dropped and why.
 
@@ -207,6 +287,56 @@ No code. Everything is in the manifest:
 
 Skill and quick action text ends up in an agent prompt, so PromptOps shows it in full before the person installs the plugin.
 
+## Session buttons
+
+Any section can add up to two buttons to the toolbar of each agent terminal (next to review, eco, browser mode and
+auto-approve), with the `session:buttons` permission. PromptOps draws them, with a small puzzle mark; title and icon
+come from the approved manifest.
+
+```json
+"permissions": ["session:buttons", "composer:read"],
+"contributes": { "sessionButtons": [
+  { "id": "second-opinion", "title": "Second opinion", "icon": "ti-eye-check" }
+] }
+```
+
+`place` says where the button goes (default `terminal`):
+
+| `place` | Where |
+| --- | --- |
+| `terminal` | the bar under every agent terminal (main agent and sub-agents alike), next to review, eco and auto-approve |
+| `header` | the session header, next to SSH, Database and Docker (icon + title) |
+| `composer` | the tools of the spawn composer, next to attach and voice |
+| `runtime` | the row of AI Squad, Goal and Worker under the spawn composer (icon + title) |
+
+The buttons appear under every agent terminal, main agent and sub-agents alike. The agent of the terminal that was clicked
+is the default recipient, and `ctx.paneAgentId` tells you which one it is (`main` or the sub-agent id).
+
+```js
+promptops.session.registerButtons({
+  async action(buttonId, ctx) {
+    // ctx: { sessionId, sessionName, provider, status, workspaceName,
+    //        agents: [{ id, name, slug, provider, status, isMain }],
+    //        composerText }   // only with `composer:read`
+    return { prompt: 'Review the last change…', target: ctx.agents.find((a) => !a.isMain)?.id };
+  },
+});
+```
+
+Return ONE proposal. PromptOps carries it out, the plugin never writes to an agent:
+
+| Answer | What happens |
+| --- | --- |
+| `{ insert: text }` | `terminal` and `header`: pasted into the agent input, without Enter. `composer` and `runtime`: written into the spawn composer. The person sends it. |
+| `{ prompt: text, target }` | Sent to the agent `target` (id or name; default: the agent of that terminal). Before sending, PromptOps follows the confirmation the person chose for this button: ask every time (default), once per session, or don't ask. |
+| `{ spawn: { prompt, provider, mode, name } }` | The spawn composer is prefilled for a new sub-agent. The person starts it. |
+| `{ panel: view }` | A read-only window drawn with the page blocks (`heading`, `text`, `notice`, `divider`, `output`, `list`, `stats`, `table`). |
+| `{ toast: text }` | A notification. |
+
+Rules the plugin cannot change: an agent waiting for an answer to a permission or a question never receives anything;
+the confirmation setting lives in PromptOps, and goes back to "ask every time" when the plugin updates or asks for new
+permissions; the terminal output of a session is never given to plugins.
+
 ## Actions
 
 Any section can add menu entries.
@@ -233,12 +363,12 @@ promptops.actions.register('send-test', async (context, sdk) => { /* ... */ });
 | `version` | Semantic: `0.1.0`. Every submission needs a higher one |
 | `category` | One of `tasks`, `code`, `data`, `providers`, `context`, `notify`, `agent`, `pages` |
 | `entry` | Relative path to **one** `.js` file, 2 MB at most. It is the file that runs, and the file the reviewer reads. The templates use `src/plugin.js`: plain JavaScript, no build step. No build ever runs on install |
-| `permissions` | Array. `net:<host>` per host, plus any of `secrets`, `storage`, `notify`, `sessions:read`, `tasks:read`, `tasks:write`, `prompt:propose`, `agents:propose`. For `pages` also `git:read`, `workspace:write`, `ai:generate`, `ai:benchmark` |
+| `permissions` | Array. `net:<host>` per host, plus any of `secrets`, `storage`, `notify`, `sessions:read`, `tasks:read`, `tasks:write`, `prompt:propose`, `agents:propose`, `sessions:questions`, `session:buttons`, `composer:read`. For `pages` also `git:read`, `workspace:write`, `ai:generate`, `ai:benchmark` |
 | `config.fields` | `[{ key, type, label, required?, default?, options? }]` with `type`: `text`, `secret`, `number`, `boolean`, `select`, `multiselect`, `url`. PromptOps builds the form |
 | `description` | Shown in the catalog |
 | `repository` | Optional. Your public GitHub repository, as `https://github.com/owner/name`. PromptOps shows the owner and its avatar next to the plugin |
-| `providers` | Optional. The AI providers you have tried your plugin with, best first: `claude-code-cli`, `codex`, `gemini-cli`, `antigravity`, `copilot`, `cursor`, `grok`, `hermes`, `zai`, `kimi`, `opencode`. The catalog shows the first three as small icons, then `+N` |
-| `contributes.pages` | `pages` only. One to three menu entries: `{ id, title, icon }` |
+| `providers` | Optional. The AI providers you have tried your plugin with, best first: `claude-code-cli`, `codex`, `gemini-cli`, `antigravity`, `copilot`, `cursor`, `grok`, `hermes`, `muse`, `zai`, `kimi`, `opencode`. The catalog shows the first three as small icons, then `+N` |
+| `contributes.pages` | `pages` only. One to three entries: `{ id, title, icon, place?, ui? }`. `place`: `menu` (default) or `sidebar` (top of the session sidebar). `ui`: `blocks` (default) or `html` (your own HTML panel, see above) |
 
 `providers` is your statement: "it works with these". List only what you tested. Leave it out if your plugin does not depend on the provider, like a task source or a notifier. A plugin that uses `ai:generate` runs on Claude, so list `claude-code-cli`.
 
